@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   detectAntigravityInstallation,
+  detectAntigravityProcesses,
   getAntigravityTarget,
   listAntigravityTargets,
 } from "../../src/lib/antigravity-ide-lib.js";
@@ -160,6 +161,57 @@ describe("antigravity-ide-lib", () => {
     })).toEqual({
       installed: true,
       binary,
+    });
+  });
+
+  describe("process detection on macOS", () => {
+    const IDE = "/Applications/Antigravity IDE.app";
+    const crashpad = `${IDE}/Contents/Frameworks/Electron Framework.framework/Helpers/chrome_crashpad_handler --no-rate-limit --database=/Users/u/Library/Application Support/Antigravity IDE/Crashpad`;
+    const renderer = `${IDE}/Contents/Frameworks/Antigravity IDE Helper (Renderer).app/Contents/MacOS/Antigravity IDE Helper (Renderer) --type=renderer`;
+    const main = `${IDE}/Contents/MacOS/Electron`;
+    // Fake pgrep -f / ps -p over a process table of [pid, command] rows.
+    const psOutput = (lines) => (cmd) => {
+      const pgrep = cmd.match(/^pgrep -f "(.+)"$/);
+      if (pgrep) {
+        const hits = lines.filter(([, command]) => command.includes(pgrep[1]));
+        if (hits.length === 0) throw new Error("pgrep: no match");
+        return hits.map(([pid]) => `${pid}\n`).join("");
+      }
+      const pids = cmd.match(/-p ([\d,]+)$/)[1].split(",").map(Number);
+      return lines
+        .filter(([pid]) => pids.includes(pid))
+        .map(([pid, command]) => `${String(pid).padStart(5)} ${command}`)
+        .join("\n");
+    };
+    const detect = (lines) => detectAntigravityProcesses(getAntigravityTarget("antigravity-ide"), {
+      platform: "darwin",
+      exec: psOutput(lines),
+    });
+
+    it("reports stopped when only an orphaned crashpad handler remains", () => {
+      expect(detect([[15232, crashpad], [400, "/usr/sbin/cfprefsd agent"]])).toEqual({
+        running: false,
+        pids: [15232],
+      });
+    });
+
+    it("reports stopped when only helper processes remain", () => {
+      expect(detect([[15232, crashpad], [15300, renderer]]).running).toBe(false);
+    });
+
+    it("reports running when the app main executable is alive", () => {
+      expect(detect([[15200, main], [15232, crashpad], [15300, renderer]])).toEqual({
+        running: true,
+        pids: [15200, 15232, 15300],
+      });
+    });
+
+    it("does not treat the IDE bundle as the AGY app", () => {
+      const result = detectAntigravityProcesses(getAntigravityTarget("antigravity-app-v2"), {
+        platform: "darwin",
+        exec: psOutput([[15200, main]]),
+      });
+      expect(result).toEqual({ running: false, pids: [] });
     });
   });
 

@@ -225,14 +225,54 @@ function findFreePort(start = DEBUG_PORT_START, end = DEBUG_PORT_END) {
   return null;
 }
 
-export function detectAntigravityProcesses(target) {
+/**
+ * macOS: match processes by bundle path, but only report `running` when the
+ * bundle's main executable (`<Bundle>.app/Contents/MacOS/...`) is alive.
+ * Helpers such as chrome_crashpad_handler can outlive the app (reparented to
+ * launchd) and must not keep the status at "Running". All matched PIDs are
+ * still returned so close can clean them up.
+ */
+function detectDarwinProcesses(terms, exec) {
+  // pgrep (not a raw ps scan) so this process and its ancestors are excluded.
+  const pids = new Set();
+  for (const term of terms) {
+    try {
+      const output = exec(`pgrep -f "${term}"`, { encoding: "utf8", stdio: "pipe", timeout: 5000 });
+      for (const p of output.trim().split("\n")) {
+        const n = parseInt(p, 10);
+        if (!Number.isNaN(n)) pids.add(n);
+      }
+    } catch { /* pgrep exit 1 = no match */ }
+  }
+  if (pids.size === 0) return { running: false, pids: [] };
+
+  const mainMarkers = terms.map((term) => `${term}/Contents/MacOS/`);
+  const output = exec(`ps -ww -o pid=,command= -p ${[...pids].join(",")}`, {
+    encoding: "utf8", stdio: "pipe", timeout: 5000,
+  });
+  const running = output.split("\n").some((line) => mainMarkers.some((m) => line.includes(m)));
+  return { running, pids: [...pids] };
+}
+
+export function detectAntigravityProcesses(target, {
+  platform = PLATFORM,
+  exec = execSync,
+} = {}) {
+  const terms = target.processSearch[platform] || [];
+  if (platform === "darwin") {
+    try {
+      return detectDarwinProcesses(terms, exec);
+    } catch {
+      return { running: false, pids: [] };
+    }
+  }
+
   const pids = [];
   try {
-    const terms = target.processSearch[PLATFORM] || [];
-    if (PLATFORM === "win32") {
+    if (platform === "win32") {
       for (const name of terms) {
         try {
-          const output = execSync(`tasklist /FI "IMAGENAME eq ${name}" /NH`, {
+          const output = exec(`tasklist /FI "IMAGENAME eq ${name}" /NH`, {
             encoding: "utf8", stdio: "pipe", timeout: 5000,
           });
           const lowerOutput = output.toLowerCase();
@@ -246,10 +286,9 @@ export function detectAntigravityProcesses(target) {
         } catch { /* not found */ }
       }
     } else {
-      const flag = PLATFORM === "darwin" ? "-f" : "-x";
       for (const term of terms) {
         try {
-          const output = execSync(`pgrep ${flag} "${term}"`, {
+          const output = exec(`pgrep -x "${term}"`, {
             encoding: "utf8", stdio: "pipe", timeout: 5000,
           });
           output.trim().split("\n").filter(Boolean).forEach(p => {
@@ -429,7 +468,7 @@ export function listAntigravityTargets({
 } = {}) {
   return Object.values(TARGETS).map((target) => {
     const installation = detectAntigravityInstallation(target, { platform, existsSync, env });
-    const proc = detectProcesses(target);
+    const proc = detectProcesses(target, { platform });
     const processTerms = target.processSearch[platform] || [];
     return {
       id: target.id,

@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.4.66 (2026-11-26)
+
+- **Antigravity status:** Fixed AGYv1, AGYv2, and AGY-IDE showing "Running" after the app quit. On macOS, only the app's main executable now counts as running; leftover helpers such as `chrome_crashpad_handler` are ignored.
+
 ## v0.4.65 (2026-11-14)
 
 - **Prompt caching:** Preserved DashScope cache markers during OpenAI translation.
