@@ -3,7 +3,7 @@ const fs = require("fs");
 const path = require("path");
 const dns = require("dns");
 const { promisify } = require("util");
-const { log, err } = require("./logger");
+const { log, err, decodeBody } = require("./logger");
 const { TARGET_HOSTS, getToolForHost, isChatRequest } = require("./config");
 const { DATA_DIR, MITM_DIR } = require("./paths");
 const {
@@ -18,7 +18,8 @@ const { isTokenSwapEnabled, getAllActiveConnections, triggerRefreshIfNeeded,
         getTokenSwapStrategy,
         parseQuotaCooldown, shouldImmediateQuotaCooldown,
         autoDisableAccountIfSonnetQuotaZero,
-        markAccountUsed, getConnectionLabel, getTokenSwapAvailabilitySummary,
+        markAccountUsed, markModelUnsupported, clearModelUnsupported,
+        getConnectionLabel, getTokenSwapAvailabilitySummary,
         getAntigravity503RetryCount } = require("./tokenPool");
 const { createAntigravityDebugContext, extractBearerToken, maskToken } = require("./antigravityDebugLog");
 const { getCertForDomain } = require("./cert/generate");
@@ -28,6 +29,7 @@ const {
   formatLocalTimestamp,
   getTokenLiveDuration,
   getTokenSwapRetryType,
+  isModelUnsupportedResponse,
   isRetryableAuthFailure,
   isRetryableTokenSwapStatus,
 } = require("./tokenSwapRetry");
@@ -217,6 +219,24 @@ async function passthrough(req, res, bodyBuffer, onResponse, debugContext = null
   forwardReq.end();
 }
 
+/** Buffered upstream error kept for replay when every account fails. */
+function toRetryResponse(result) {
+  return {
+    statusCode: result.statusCode,
+    headers: result.headers,
+    body: result.body,
+    rawBody: result.rawBody,
+  };
+}
+
+function getErrorMessage(body) {
+  try {
+    const message = JSON.parse(body)?.error?.message;
+    if (message) return String(message).slice(0, 120);
+  } catch { /* not JSON */ }
+  return "no message";
+}
+
 // ── Token swap forward ────────────────────────────────────────
 // Unlike passthrough(), this checks upstream statusCode BEFORE
 // piping to client — enabling auto-retry on retryable auth/quota/server errors.
@@ -310,9 +330,12 @@ async function tokenSwapForward(req, res, bodyBuffer, connections, model, strate
               const chunks = [];
               forwardRes.on("data", c => chunks.push(c));
               forwardRes.on("end", () => {
-                const body = Buffer.concat(chunks).toString();
+                // rawBody is what the client gets (matches content-encoding);
+                // body is the decoded text used for classification and logs.
+                const rawBody = Buffer.concat(chunks);
+                const body = decodeBody(rawBody, forwardRes.headers["content-encoding"]).toString();
                 const retryType = getTokenSwapRetryType(forwardRes.statusCode);
-                resolve({ retry: true, retryType, body, headers: forwardRes.headers, statusCode: forwardRes.statusCode });
+                resolve({ retry: true, retryType, body, rawBody, headers: forwardRes.headers, statusCode: forwardRes.statusCode });
               });
             } else {
               resolve({ retry: false, response: forwardRes });
@@ -322,6 +345,39 @@ async function tokenSwapForward(req, res, bodyBuffer, connections, model, strate
           if (bodyForRequest.length > 0) forwardReq.write(bodyForRequest);
           forwardReq.end();
         });
+
+        if (result.retry && result.retryType === "model_unsupported") {
+          const accountContext = {
+            connectionId: conn.id || null,
+            accountEmail: conn.email || null,
+            accountName: conn.name || null,
+          };
+          if (!isModelUnsupportedResponse(result.statusCode, result.headers, result.body, model)) {
+            // Not a missing model (e.g. HTML 404 for a wrong URL): no other account would fix it.
+            debugContext?.log("token_swap.non_retryable_404", {
+              strategy,
+              responseHeaders: result.headers,
+              responseBody: result.body,
+              ...accountContext,
+            });
+            res.writeHead(result.statusCode, result.headers);
+            res.end(result.rawBody);
+            return true;
+          }
+
+          // Account lacks this model (tier/rollout). Not the account's fault:
+          // no strike, cooldown, or health fail. Skip it for this model and move on.
+          markModelUnsupported(conn.id, model);
+          lastRetryResponse = toRetryResponse(result);
+          debugContext?.log("token_swap.model_unsupported", {
+            strategy,
+            model,
+            responseBody: result.body,
+            ...accountContext,
+          });
+          log(`🚫 [token-swap] "${label}" → 404 model=${model} unsupported (${getErrorMessage(result.body)}), skip 24h, trying next...`);
+          break;
+        }
 
         if (result.retry && (result.retryType === "quota" || result.retryType === "permission" || result.retryType === "server_error")) {
           // ── Unified retry: 403 IAM denial, 429, 500 and 503 treated identically ──
@@ -361,11 +417,7 @@ async function tokenSwapForward(req, res, bodyBuffer, connections, model, strate
             statusCode: result.statusCode,
             model,
           });
-          lastRetryResponse = {
-            statusCode: result.statusCode,
-            headers: result.headers,
-            body: result.body,
-          };
+          lastRetryResponse = toRetryResponse(result);
           debugContext?.log("token_swap.retryable_error", {
             strategy,
             statusCode: result.statusCode,
@@ -425,7 +477,7 @@ async function tokenSwapForward(req, res, bodyBuffer, connections, model, strate
               },
             });
             res.writeHead(result.statusCode, result.headers);
-            res.end(result.body);
+            res.end(result.rawBody);
             return true;
           }
 
@@ -477,11 +529,7 @@ async function tokenSwapForward(req, res, bodyBuffer, connections, model, strate
           if (refreshedForRetry) continue;
 
           setAuthCooldown(conn.id);
-          lastRetryResponse = {
-            statusCode: result.statusCode,
-            headers: result.headers,
-            body: result.body,
-          };
+          lastRetryResponse = toRetryResponse(result);
           debugContext?.log("token_swap.retryable_error", {
             strategy,
             statusCode: result.statusCode,
@@ -506,6 +554,7 @@ async function tokenSwapForward(req, res, bodyBuffer, connections, model, strate
         // Clear strikes on success — previous 429s were likely false positives
         clearStrikes(conn.id);
         if (model) clearModelStrikes(conn.id, model);
+        clearModelUnsupported(conn, model);
         markAccountUsed(conn.id);
         // Record health: success on first try vs retry success (403/429/503 retries count)
         const _healthAttempts = (conn._quotaRetryCount || 0) + 1;
@@ -608,7 +657,7 @@ async function tokenSwapForward(req, res, bodyBuffer, connections, model, strate
       responseBody: lastRetryResponse.body,
     });
     res.writeHead(lastRetryResponse.statusCode, lastRetryResponse.headers);
-    res.end(lastRetryResponse.body);
+    res.end(lastRetryResponse.rawBody);
     return true;
   }
 

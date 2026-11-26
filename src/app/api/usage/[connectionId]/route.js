@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { getProviderConnectionById, updateProviderConnection } from "@/lib/localDb";
 import { inferAntigravityAccountType } from "@/lib/antigravity/accountType";
+import { removeModels } from "@/mitm/unsupportedModels";
 import { getUsageForProvider } from "open-sse/services/usage.js";
 import { isUnrecoverableRefreshError } from "open-sse/services/tokenRefresh.js";
 import { getExecutor } from "open-sse/executors/index.js";
@@ -312,6 +313,9 @@ export async function GET(request, { params }) {
 
       if (modelQuotaStatus) {
         updates.modelQuotaStatus = modelQuotaStatus;
+        // Quota listing a model proves the account can use it: drop token-swap 404 marks.
+        const unsupported = removeModels(connection.unsupportedModels, Object.keys(modelQuotaStatus));
+        if (unsupported.changed) updates.unsupportedModels = unsupported.map ?? undefined;
       }
 
       if (Object.keys(updates).length > 0) {

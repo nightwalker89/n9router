@@ -103,4 +103,4 @@ function createResponseDumper(req, tag = "raw") {
   };
 }
 
-module.exports = { log, err, dumpRequest, createResponseDumper, clearDumpDir };
+module.exports = { log, err, decodeBody, dumpRequest, createResponseDumper, clearDumpDir };

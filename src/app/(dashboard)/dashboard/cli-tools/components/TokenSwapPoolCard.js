@@ -10,6 +10,7 @@ import {
   formatResetTimeDisplay,
 } from "@/app/(dashboard)/dashboard/usage/components/ProviderLimits/utils";
 import { pickQuotaFamilyBars } from "./tokenSwapQuotaBars";
+import { getActiveUnsupportedModels } from "@/mitm/unsupportedModels";
 
 // Cache TTL: 2 minutes — avoid hammering the upstream API
 const QUOTA_CACHE_TTL_MS = 2 * 60 * 1000;
@@ -159,6 +160,17 @@ function getAccountCooldownMeta(acc, nowMs = Date.now()) {
 /**
  * Token Swap Pool Card — standalone card for token rotation mode.
  */
+/** Models token-swap currently skips for this account (upstream answered 404). */
+function getUnsupportedModelsMeta(acc, nowMs = Date.now()) {
+  const entries = getActiveUnsupportedModels(acc.unsupportedModels, nowMs);
+  if (entries.length === 0) return null;
+  const lines = entries.map((e) => `${e.model} (until ${new Date(e.until).toLocaleString()})`);
+  return {
+    label: `${entries.length} model${entries.length > 1 ? "s" : ""} unsupported`,
+    title: `Token swap skips this account for:\n${lines.join("\n")}\nCleared after 24h, on a successful request, or when a quota refresh lists the model.`,
+  };
+}
+
 export default function TokenSwapPoolCard({ tool, connections = [], serverRunning, dnsActive, onToggle, onRefreshConnections }) {
   const [enabled, setEnabled] = useState(false);
   const [toggling, setToggling] = useState(false);
@@ -828,6 +840,7 @@ export default function TokenSwapPoolCard({ tool, connections = [], serverRunnin
                 {providerAccounts.map((acc) => {
                   const accountType = getResolvedAccountType(acc);
                   const cooldownMeta = getAccountCooldownMeta(acc, cooldownNow);
+                  const unsupportedMeta = getUnsupportedModelsMeta(acc, cooldownNow);
                   return (
                   <div
                     key={acc.id}
@@ -871,6 +884,7 @@ export default function TokenSwapPoolCard({ tool, connections = [], serverRunnin
                         <div className="mt-1 flex items-center gap-2 flex-wrap text-[10px] text-text-muted">
                           <span>Priority #{acc.priority ?? "-"}</span>
                           {acc.lastUsedAt && <span>Last used {new Date(acc.lastUsedAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</span>}
+                          {unsupportedMeta && <span className="cursor-help" title={unsupportedMeta.title}>{unsupportedMeta.label}</span>}
                           {/* 503 retry: show global default OR custom override */}
                           {(() => {
                             const localVal = accountRetryOverrides[acc.id];

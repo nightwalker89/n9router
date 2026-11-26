@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.4.67 (2026-11-26)
+
+- **Token swap model fallback:** When an Antigravity account answers 404 for a model it lacks (e.g. a Pro account without `gemini-4-carbon-*`), token swap now tries the next account instead of returning the 404. The account is skipped for that model for 24h, or until a successful request or a quota refresh shows the model. HTML 404s (wrong URL) still pass straight through.
+- **Dashboard:** Token-swap account rows show how many models are currently skipped, with details on hover.
+- **Token swap errors:** Buffered upstream error bodies are now replayed as raw bytes, so gzip-encoded errors reach the client intact.
+
 ## v0.4.66 (2026-11-26)
 
 - **Antigravity status:** Fixed AGYv1, AGYv2, and AGY-IDE showing "Running" after the app quit. On macOS, only the app's main executable now counts as running; leftover helpers such as `chrome_crashpad_handler` are ignored.

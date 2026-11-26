@@ -1,9 +1,10 @@
-const RETRYABLE_TOKEN_SWAP_STATUSES = new Set([401, 403, 429, 500, 503]);
+const RETRYABLE_TOKEN_SWAP_STATUSES = new Set([401, 403, 404, 429, 500, 503]);
 
 function getTokenSwapRetryType(statusCode) {
   const status = Number(statusCode);
   if (status === 401) return "auth";
   if (status === 403) return "permission";
+  if (status === 404) return "model_unsupported";
   if (status === 429 || status === 503) return "quota";
   if (status === 500) return "server_error";
   return null;
@@ -47,6 +48,22 @@ function isRetryableAuthFailure(statusCode, headers, body) {
   // In token-swap mode a 401 from the upstream OAuth API almost always means
   // the swapped bearer token is stale. Force one refresh before giving up.
   return true;
+}
+
+/**
+ * A 404 means "this account cannot use this model" only when it is a Google
+ * JSON API error (NOT_FOUND). An HTML 404 page means a wrong URL, which no
+ * other account would fix, so it must reach the client unchanged.
+ */
+function isModelUnsupportedResponse(statusCode, headers, body, model) {
+  if (Number(statusCode) !== 404 || !model) return false;
+  if (getHeaderValue(headers, "content-type").toLowerCase().includes("text/html")) return false;
+  try {
+    const error = JSON.parse(body || "")?.error;
+    return Number(error?.code) === 404 || String(error?.status || "").toUpperCase() === "NOT_FOUND";
+  } catch {
+    return false;
+  }
 }
 
 function formatDurationMs(ms) {
@@ -122,6 +139,7 @@ module.exports = {
   formatLocalTimestamp,
   getTokenSwapRetryType,
   getTokenLiveDuration,
+  isModelUnsupportedResponse,
   isRetryableAuthFailure,
   isRetryableTokenSwapStatus,
 };

@@ -10,6 +10,7 @@ describe("MITM token-swap retry classification", () => {
     formatLocalTimestamp,
     getTokenLiveDuration,
     getTokenSwapRetryType,
+    isModelUnsupportedResponse,
     isRetryableAuthFailure,
     isRetryableTokenSwapStatus,
   } = require(retryPath);
@@ -21,9 +22,39 @@ describe("MITM token-swap retry classification", () => {
 
   it("keeps success and non-retryable client errors out of retry handling", () => {
     expect(isRetryableTokenSwapStatus(200)).toBe(false);
-    expect(isRetryableTokenSwapStatus(404)).toBe(false);
+    expect(isRetryableTokenSwapStatus(400)).toBe(false);
     expect(getTokenSwapRetryType(200)).toBeNull();
-    expect(getTokenSwapRetryType(404)).toBeNull();
+    expect(getTokenSwapRetryType(400)).toBeNull();
+  });
+
+  it("buffers 404 so token-swap can fall back when an account lacks the model", () => {
+    expect(isRetryableTokenSwapStatus(404)).toBe(true);
+    expect(getTokenSwapRetryType(404)).toBe("model_unsupported");
+  });
+
+  describe("isModelUnsupportedResponse", () => {
+    const jsonHeaders = { "content-type": "application/json; charset=UTF-8" };
+    const notFound = JSON.stringify({
+      error: { code: 404, message: "Requested entity was not found.", status: "NOT_FOUND" },
+    });
+
+    it("accepts a Google JSON NOT_FOUND error for a known model", () => {
+      expect(isModelUnsupportedResponse(404, jsonHeaders, notFound, "gemini-4-carbon-medium")).toBe(true);
+      expect(isModelUnsupportedResponse(404, {}, JSON.stringify({ error: { status: "NOT_FOUND" } }), "m")).toBe(true);
+      expect(isModelUnsupportedResponse(404, {}, JSON.stringify({ error: { code: 404 } }), "m")).toBe(true);
+    });
+
+    it("rejects HTML 404 pages (wrong URL, not a missing model)", () => {
+      const html = "<!DOCTYPE html><html><title>Error 404 (Not Found)!!1</title></html>";
+      expect(isModelUnsupportedResponse(404, { "content-type": "text/html; charset=UTF-8" }, html, "m")).toBe(false);
+    });
+
+    it("rejects requests without a model, other statuses, and unrelated JSON", () => {
+      expect(isModelUnsupportedResponse(404, jsonHeaders, notFound, null)).toBe(false);
+      expect(isModelUnsupportedResponse(403, jsonHeaders, notFound, "m")).toBe(false);
+      expect(isModelUnsupportedResponse(404, jsonHeaders, JSON.stringify({ ok: true }), "m")).toBe(false);
+      expect(isModelUnsupportedResponse(404, jsonHeaders, "", "m")).toBe(false);
+    });
   });
 
   it("preserves existing auth, permission, and quota retry types", () => {

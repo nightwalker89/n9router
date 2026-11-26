@@ -343,6 +343,99 @@ describe("getAllActiveConnections — stored model quota exhaustion", () => {
   });
 });
 
+describe("unsupported models (404 from upstream)", () => {
+  const MODEL = "gemini-4-carbon-medium";
+  let tmp, pool;
+  beforeEach(() => {
+    tmp = createTempDb();
+    pool = loadTokenPool(tmp.DATA_DIR);
+  });
+  afterEach(() => tmp.cleanup());
+
+  const writeDb = (conns, settings = {}) =>
+    fs.writeFileSync(tmp.dbPath, JSON.stringify({ providerConnections: conns, settings }));
+  const readConn = (id) =>
+    JSON.parse(fs.readFileSync(tmp.dbPath, "utf8")).providerConnections.find((c) => c.id === id);
+
+  it("persists the mark on the account for 24h", () => {
+    writeDb([makeConn({ id: "pro" })]);
+    const before = Date.now();
+
+    pool.markModelUnsupported("pro", MODEL);
+
+    const entry = readConn("pro").unsupportedModels[MODEL];
+    expect(new Date(entry.since).getTime()).toBeGreaterThanOrEqual(before);
+    expect(new Date(entry.until).getTime() - new Date(entry.since).getTime()).toBe(24 * 60 * 60 * 1000);
+  });
+
+  it("skips marked accounts for that model only (rr-lru)", () => {
+    writeDb([makeConn({ id: "pro", priority: 1 }), makeConn({ id: "ultra", priority: 2 })]);
+    pool.markModelUnsupported("pro", MODEL);
+
+    expect(pool.getAllActiveConnections("antigravity", MODEL).map((c) => c.id)).toEqual(["ultra"]);
+    expect(pool.getAllActiveConnections("antigravity", "gemini-3.8-flash-medium").map((c) => c.id)).toEqual(["pro", "ultra"]);
+  });
+
+  it("skips marked accounts in sticky mode too", () => {
+    writeDb(
+      [makeConn({ id: "pro", lastUsedAt: "2026-11-26T10:00:00.000Z" }), makeConn({ id: "ultra", lastUsedAt: "2026-11-26T09:00:00.000Z" })],
+      { tokenSwapStrategy: "sticky" },
+    );
+    pool.markModelUnsupported("pro", MODEL);
+
+    expect(pool.getAllActiveConnections("antigravity", MODEL).map((c) => c.id)).toEqual(["ultra"]);
+  });
+
+  it("falls back to all accounts when every account is marked", () => {
+    writeDb([makeConn({ id: "a", priority: 1 }), makeConn({ id: "b", priority: 2 })]);
+    pool.markModelUnsupported("a", MODEL);
+    pool.markModelUnsupported("b", MODEL);
+
+    expect(pool.getAllActiveConnections("antigravity", MODEL).map((c) => c.id)).toEqual(["a", "b"]);
+  });
+
+  it("ignores expired marks", () => {
+    writeDb([
+      makeConn({
+        id: "pro",
+        priority: 1,
+        unsupportedModels: { [MODEL]: { since: "2026-01-01T00:00:00.000Z", until: "2026-01-02T00:00:00.000Z" } },
+      }),
+      makeConn({ id: "ultra", priority: 2 }),
+    ]);
+
+    expect(pool.getAllActiveConnections("antigravity", MODEL).map((c) => c.id)).toEqual(["pro", "ultra"]);
+  });
+
+  it("clears the mark after the account succeeds with the model", () => {
+    writeDb([makeConn({ id: "pro" })]);
+    pool.markModelUnsupported("pro", MODEL);
+
+    pool.clearModelUnsupported(readConn("pro"), MODEL);
+
+    expect(readConn("pro").unsupportedModels).toBeUndefined();
+  });
+
+  it("does not write db.json when clearing an account with no mark", () => {
+    writeDb([makeConn({ id: "pro" })]);
+    const mtime = fs.statSync(tmp.dbPath).mtimeMs;
+
+    pool.clearModelUnsupported(readConn("pro"), MODEL);
+
+    expect(fs.statSync(tmp.dbPath).mtimeMs).toBe(mtime);
+  });
+
+  it("reports marked accounts in the availability summary", () => {
+    writeDb([makeConn({ id: "pro" }), makeConn({ id: "ultra" })]);
+    pool.markModelUnsupported("pro", MODEL);
+
+    const summary = pool.getTokenSwapAvailabilitySummary("antigravity", MODEL);
+    expect(summary.eligible).toBe(1);
+    expect(summary.reasons.modelUnsupported).toBe(1);
+    expect(summary.summaryText).toBe("1/2 account(s) eligible, skipped 1 (1 model unsupported)");
+  });
+});
+
 describe("autoDisableAccountIfSonnetQuotaZero", () => {
   let tmp, pool;
   beforeEach(() => {

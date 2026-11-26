@@ -12,6 +12,7 @@ const { machineIdSync } = require("node-machine-id");
 const { DATA_DIR } = require("./paths");
 const { log } = require("./logger");
 const { updateJsonFileSync } = require("../lib/dbFileSafety.js");
+const { isModelUnsupported, markUnsupported, removeModels } = require("./unsupportedModels");
 
 const DB_FILE = path.join(DATA_DIR, "db.json");
 const MACHINE_ID_FILE = path.join(DATA_DIR, "machine-id");
@@ -372,6 +373,7 @@ function getTokenSwapAvailabilitySummary(provider, model) {
       quotaCooldown: 0,
       authCooldown: 0,
       modelCooldown: 0,
+      modelUnsupported: 0,
     };
 
     let eligible = 0;
@@ -409,6 +411,11 @@ function getTokenSwapAvailabilitySummary(provider, model) {
         continue;
       }
 
+      if (isModelUnsupported(connection, model)) {
+        reasons.modelUnsupported += 1;
+        continue;
+      }
+
       if (
         strategy === "sticky" &&
         model &&
@@ -429,6 +436,8 @@ function getTokenSwapAvailabilitySummary(provider, model) {
       reasonParts.push(`${reasons.authCooldown} auth cooldown`);
     if (reasons.modelCooldown)
       reasonParts.push(`${reasons.modelCooldown} model cooldown`);
+    if (reasons.modelUnsupported)
+      reasonParts.push(`${reasons.modelUnsupported} model unsupported`);
     if (reasons.inactive) reasonParts.push(`${reasons.inactive} inactive`);
     if (reasons.noToken) reasonParts.push(`${reasons.noToken} missing token`);
     if (reasons.expiredNoRefresh)
@@ -548,16 +557,21 @@ function getAllActiveConnections(provider, model) {
     return [];
   }
 
+  // Skip accounts that recently answered 404 for this model. If every account
+  // is marked, try them all anyway: the marks may be outdated.
+  const supported = hardAvailable.filter((c) => !isModelUnsupported(c, model));
+  const candidates = supported.length > 0 ? supported : hardAvailable;
+
   if (strategy === "sticky") {
     // Sticky strategy: filter out accounts exhausted for this specific model,
     // then sort most-recently-used first so the same account sticks across requests.
     const available = model
-      ? hardAvailable.filter((c) => !isModelExhausted(c.id, model))
-      : hardAvailable;
+      ? candidates.filter((c) => !isModelExhausted(c.id, model))
+      : candidates;
 
     // Runtime model cooldowns are temporary and may be false positives,
     // so sticky mode can still fall back to hard-eligible accounts.
-    const pool = available.length > 0 ? available : hardAvailable;
+    const pool = available.length > 0 ? available : candidates;
 
     // Most-recently-used first (sticky within session)
     return [...pool].sort((a, b) => {
@@ -572,7 +586,7 @@ function getAllActiveConnections(provider, model) {
   // Round-robin strategy: least-recently-used first. Successful requests
   // update lastUsedAt, so the next selection naturally advances without
   // extra streak state or in-memory round-robin indexes.
-  return [...hardAvailable].sort((a, b) => {
+  return [...candidates].sort((a, b) => {
     if (!a.lastUsedAt && !b.lastUsedAt)
       return (a.priority || 999) - (b.priority || 999);
     if (!a.lastUsedAt) return -1;
@@ -606,6 +620,38 @@ function markAccountUsed(connId) {
     });
   } catch (e) {
     log(`⚠️ [token-pool] markAccountUsed error: ${e.message}`);
+  }
+}
+
+// ── Unsupported models (upstream 404 for an account+model) ──
+// Persisted on the connection so the skip survives restarts and shows in the
+// dashboard. See ./unsupportedModels.js for the entry format and TTL.
+
+function markModelUnsupported(connId, model) {
+  try {
+    updateConnectionInDb(connId, (conn) => {
+      conn.unsupportedModels = markUnsupported(conn.unsupportedModels, model);
+    });
+    log(
+      `🚫 [token-pool] model-unsupported: ${connId.slice(0, 8)}… model="${model}" for 24h`,
+    );
+  } catch (e) {
+    log(`⚠️ [token-pool] markModelUnsupported error: ${e.message}`);
+  }
+}
+
+/** Remove the mark after a success. No db write when there is nothing to clear. */
+function clearModelUnsupported(connection, model) {
+  if (!model || !connection?.unsupportedModels?.[model]) return;
+  try {
+    updateConnectionInDb(connection.id, (conn) => {
+      const { changed, map } = removeModels(conn.unsupportedModels, [model]);
+      if (!changed) return false;
+      if (map) conn.unsupportedModels = map;
+      else delete conn.unsupportedModels;
+    });
+  } catch (e) {
+    log(`⚠️ [token-pool] clearModelUnsupported error: ${e.message}`);
   }
 }
 
@@ -877,6 +923,8 @@ module.exports = {
   shouldImmediateQuotaCooldown,
   autoDisableAccountIfSonnetQuotaZero,
   markAccountUsed,
+  markModelUnsupported,
+  clearModelUnsupported,
   getConnectionLabel,
   maskEmail,
   getTokenSwapAvailabilitySummary,
