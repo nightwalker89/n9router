@@ -2,12 +2,16 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   getProviderConnectionById: vi.fn(),
+  getProviderConnections: vi.fn(),
+  updateProviderConnection: vi.fn(),
   getApiKeys: vi.fn(),
   getConsistentMachineId: vi.fn(),
 }));
 
 vi.mock("@/lib/localDb", () => ({
   getProviderConnectionById: mocks.getProviderConnectionById,
+  getProviderConnections: mocks.getProviderConnections,
+  updateProviderConnection: mocks.updateProviderConnection,
   getApiKeys: mocks.getApiKeys,
 }));
 
@@ -79,5 +83,26 @@ describe("provider test-models route kind routing", () => {
         method: "POST",
       })
     );
+  });
+
+  it.each(["antigravity", "ag"])("blocks %s in /api/translator/send before credential lookup", async (provider) => {
+    const { POST } = await import("../../src/app/api/translator/send/route.js");
+
+    const req = new Request("http://localhost/api/translator/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider,
+        model: "gemini-3.8-flash-medium",
+        body: { messages: [{ role: "user", content: "hi" }] },
+      }),
+    });
+
+    const res = await POST(req);
+    const body = await res.json();
+    expect(res.status).toBe(403);
+    expect(body.success).toBe(false);
+    expect(typeof body.error).toBe("string");
+    expect(mocks.getProviderConnections).not.toHaveBeenCalled();
   });
 });

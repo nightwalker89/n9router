@@ -1,4 +1,6 @@
 import { getProviderConnections, updateProviderConnection } from "@/lib/localDb.js";
+import { resolveProviderId } from "@/shared/constants/providers";
+import { checkAntigravityGuard, ANTIGRAVITY_CLIENT_ONLY_MESSAGE } from "@/sse/services/antigravityGuard.js";
 import { getExecutor } from "open-sse/index.js";
 
 async function persistRefreshedCredentials(connection, newCredentials) {
@@ -38,6 +40,11 @@ export async function POST(request) {
 
     if (!provider || !model || !body) {
       return Response.json({ success: false, error: "provider, model, and body required" }, { status: 400 });
+    }
+
+    const resolvedProvider = resolveProviderId(provider);
+    if (checkAntigravityGuard({ provider: resolvedProvider })) {
+      return Response.json({ success: false, error: ANTIGRAVITY_CLIENT_ONLY_MESSAGE }, { status: 403 });
     }
 
     const connections = await getProviderConnections({ provider });

@@ -4,18 +4,22 @@ import { errorResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import * as log from "../utils/logger.js";
 
-/** Returns a 403 for non-native Antigravity calls, before credential selection. */
+export const ANTIGRAVITY_CLIENT_ONLY_MESSAGE =
+  "Antigravity provider is reserved for Antigravity clients (app, IDE, CLI). Requests from other tools are not allowed.";
+
+/**
+ * Always-on guard, called before credential selection. Antigravity clients
+ * (app, IDE, `agy` CLI) reach 9router through the MITM with their native body,
+ * which the pipeline detects as the `antigravity` source format. Any other
+ * format, or a caller without a body (image, search, translator), gets a 403.
+ */
 export function checkAntigravityGuard({ provider, body, request }) {
   if (provider !== "antigravity") return null;
 
-  const isNativePayload = body?.userAgent === "antigravity"
-    && typeof body.requestType === "string"
-    && Array.isArray(body.request?.contents);
-  if (isNativePayload && request?.url) {
-    const format = detectFormatByEndpoint(new URL(request.url).pathname, body) ?? detectFormat(body);
-    if (format === FORMATS.ANTIGRAVITY) return null;
-  }
+  const pathname = request?.url ? new URL(request.url).pathname : "";
+  const format = body ? detectFormatByEndpoint(pathname, body) ?? detectFormat(body) : null;
+  if (format === FORMATS.ANTIGRAVITY) return null;
 
-  log.warn("AUTH", "[antigravity] payload guard: request from non-IDE tool blocked");
-  return errorResponse(HTTP_STATUS.FORBIDDEN, "Antigravity provider is reserved for the Antigravity IDE. Requests from other tools are not allowed.");
+  log.warn("AUTH", `[antigravity] blocked request from non-Antigravity client (format=${format || "none"})`);
+  return errorResponse(HTTP_STATUS.FORBIDDEN, ANTIGRAVITY_CLIENT_ONLY_MESSAGE);
 }

@@ -115,12 +115,13 @@ describe("Antigravity provider access", () => {
     expect(mocks.getProviderCredentials).not.toHaveBeenCalled();
   });
 
-  it("routes native Antigravity chat through normal credential selection", async () => {
+  // The real Antigravity client omits requestType on agent chat.
+  it.each([[{}], [{ requestType: "chat" }]])("routes native Antigravity chat through normal credential selection (extra=%j)", async (extra) => {
     mocks.getProviderCredentials.mockResolvedValue({ connectionId: "agy", projectId: "project" });
     const response = await handleChat(post("/v1/chat/completions", {
       model,
       userAgent: "antigravity",
-      requestType: "chat",
+      ...extra,
       request: { contents: [{ role: "user", parts: [{ text: "hi" }] }] },
     }));
 

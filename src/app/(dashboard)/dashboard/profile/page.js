@@ -1765,11 +1765,14 @@ export default function ProfilePage() {
               disabled={loading}
             />
           </div>
-          <div className="pt-4 mt-4 border-t border-border/50">
-            <p className="font-medium">Antigravity Provider Access</p>
-            <p className="text-sm text-text-muted">
-              The Antigravity provider only accepts native Antigravity IDE requests.
-            </p>
+          <div className="flex items-center justify-between pt-4 mt-4 border-t border-border/50">
+            <div>
+              <p className="font-medium">Antigravity Payload Guard</p>
+              <p className="text-sm text-text-muted">
+                Always on. The Antigravity provider only accepts requests from Antigravity clients (app, IDE, CLI). Requests from other tools (Claude Code, Codex, etc.) are rejected.
+              </p>
+            </div>
+            <Toggle checked disabled />
           </div>
           <div className="flex items-center justify-between pt-4 mt-4 border-t border-border/50">
             <div>
