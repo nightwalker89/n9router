@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.4.68 (2026-11-28)
+
+- **Antigravity provider access:** The Antigravity provider now only serves Antigravity clients (app, IDE, `agy` CLI through the MITM). Requests from other tools get 403: OpenAI, Claude, Responses, and Gemini-format API calls, image generation, web search, and the dashboard translator. The guard is always on, and the Profile toggle shows it as on and locked. The email-based bypass is removed.
+- **Antigravity IDE version override:** Removed the setting and its MITM request rewrite.
+- **Antigravity status:** Fixed AGY-IDE showing "Stopped" on macOS when 9router runs from the IDE's integrated terminal.
+
 ## v0.4.67 (2026-11-26)
 
 - **Token swap model fallback:** When an Antigravity account answers 404 for a model it lacks (e.g. a Pro account without `gemini-4-carbon-*`), token swap now tries the next account instead of returning the 404. The account is skipped for that model for 24h, or until a successful request or a quota refresh shows the model. HTML 404s (wrong URL) still pass straight through.
