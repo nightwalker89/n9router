@@ -231,27 +231,30 @@ function findFreePort(start = DEBUG_PORT_START, end = DEBUG_PORT_END) {
  * Helpers such as chrome_crashpad_handler can outlive the app (reparented to
  * launchd) and must not keep the status at "Running". All matched PIDs are
  * still returned so close can clean them up.
+ *
+ * Uses one full `ps` scan, not `pgrep -f`: pgrep silently excludes its own
+ * ancestors, so when 9router runs from the IDE's integrated terminal the IDE
+ * main process was never matched and the status read "Stopped".
  */
 function detectDarwinProcesses(terms, exec) {
-  // pgrep (not a raw ps scan) so this process and its ancestors are excluded.
-  const pids = new Set();
-  for (const term of terms) {
-    try {
-      const output = exec(`pgrep -f "${term}"`, { encoding: "utf8", stdio: "pipe", timeout: 5000 });
-      for (const p of output.trim().split("\n")) {
-        const n = parseInt(p, 10);
-        if (!Number.isNaN(n)) pids.add(n);
-      }
-    } catch { /* pgrep exit 1 = no match */ }
-  }
-  if (pids.size === 0) return { running: false, pids: [] };
+  if (terms.length === 0) return { running: false, pids: [] };
+  const output = exec("ps -axww -o pid=,command=", {
+    encoding: "utf8", stdio: "pipe", timeout: 5000, maxBuffer: 64 * 1024 * 1024,
+  });
 
   const mainMarkers = terms.map((term) => `${term}/Contents/MacOS/`);
-  const output = exec(`ps -ww -o pid=,command= -p ${[...pids].join(",")}`, {
-    encoding: "utf8", stdio: "pipe", timeout: 5000,
-  });
-  const running = output.split("\n").some((line) => mainMarkers.some((m) => line.includes(m)));
-  return { running, pids: [...pids] };
+  const pids = [];
+  let running = false;
+  for (const line of output.split("\n")) {
+    const match = line.match(/^\s*(\d+)\s+(.*)$/);
+    if (!match) continue;
+    const pid = Number(match[1]);
+    const command = match[2];
+    if (pid === process.pid || !terms.some((term) => command.includes(term))) continue;
+    pids.push(pid);
+    if (mainMarkers.some((marker) => command.includes(marker))) running = true;
+  }
+  return { running, pids };
 }
 
 export function detectAntigravityProcesses(target, {

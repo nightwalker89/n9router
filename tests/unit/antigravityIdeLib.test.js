@@ -169,19 +169,10 @@ describe("antigravity-ide-lib", () => {
     const crashpad = `${IDE}/Contents/Frameworks/Electron Framework.framework/Helpers/chrome_crashpad_handler --no-rate-limit --database=/Users/u/Library/Application Support/Antigravity IDE/Crashpad`;
     const renderer = `${IDE}/Contents/Frameworks/Antigravity IDE Helper (Renderer).app/Contents/MacOS/Antigravity IDE Helper (Renderer) --type=renderer`;
     const main = `${IDE}/Contents/MacOS/Electron`;
-    // Fake pgrep -f / ps -p over a process table of [pid, command] rows.
+    // Fake `ps -axww -o pid=,command=` over a process table of [pid, command] rows.
     const psOutput = (lines) => (cmd) => {
-      const pgrep = cmd.match(/^pgrep -f "(.+)"$/);
-      if (pgrep) {
-        const hits = lines.filter(([, command]) => command.includes(pgrep[1]));
-        if (hits.length === 0) throw new Error("pgrep: no match");
-        return hits.map(([pid]) => `${pid}\n`).join("");
-      }
-      const pids = cmd.match(/-p ([\d,]+)$/)[1].split(",").map(Number);
-      return lines
-        .filter(([pid]) => pids.includes(pid))
-        .map(([pid, command]) => `${String(pid).padStart(5)} ${command}`)
-        .join("\n");
+      expect(cmd).toBe("ps -axww -o pid=,command=");
+      return lines.map(([pid, command]) => `${String(pid).padStart(5)} ${command}`).join("\n");
     };
     const detect = (lines) => detectAntigravityProcesses(getAntigravityTarget("antigravity-ide"), {
       platform: "darwin",
