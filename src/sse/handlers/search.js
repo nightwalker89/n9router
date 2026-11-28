@@ -14,6 +14,7 @@ import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { handleComboChat, getComboModelsFromData } from "open-sse/services/combo.js";
 import { getKeyAccessContext, enforceKeyAccessProvider } from "../services/keyAccess.js";
+import { checkAntigravityGuard } from "../services/antigravityGuard.js";
 
 /**
  * Handle web search request for the SSE/Next.js server.
@@ -99,6 +100,9 @@ export async function handleSearch(request) {
 async function handleSingleProviderSearch(body, providerInput, request, apiKey, settings) {
   const query = body.query;
   const providerId = resolveProviderId(providerInput);
+  const antigravityDenied = checkAntigravityGuard({ provider: providerId });
+  if (antigravityDenied) return antigravityDenied;
+
   const resolvedProvider = AI_PROVIDERS[providerId];
 
   if (!resolvedProvider) {

@@ -86,10 +86,6 @@ export default function ProfilePage() {
   const [proxyStatus, setProxyStatus] = useState({ type: "", message: "" });
   const [proxyLoading, setProxyLoading] = useState(false);
   const [proxyTestLoading, setProxyTestLoading] = useState(false);
-  const [antigravityIdeVersionDraft, setAntigravityIdeVersionDraft] = useState("1.23.2");
-  const [antigravityIdeVersionStatus, setAntigravityIdeVersionStatus] = useState({ type: "", message: "" });
-  const [antigravityIdeVersionLoading, setAntigravityIdeVersionLoading] = useState(false);
-  const [antigravityPayloadGuardLoading, setAntigravityPayloadGuardLoading] = useState(false);
   const [streamWatchdogLoading, setStreamWatchdogLoading] = useState(false);
 
   const [isRemoteHost, setIsRemoteHost] = useState(false);
@@ -133,7 +129,6 @@ export default function ProfilePage() {
           outboundProxyUrl: data?.outboundProxyUrl || "",
           outboundNoProxy: data?.outboundNoProxy || "",
         });
-        setAntigravityIdeVersionDraft(data?.mitmAntigravityIdeVersion || "1.23.2");
         setLoading(false);
       })
       .catch((err) => {
@@ -691,22 +686,6 @@ export default function ProfilePage() {
     }
   };
 
-  const updateMitmAntigravityIdeVersionOverrideEnabled = async (enabled) => {
-    setAntigravityIdeVersionStatus({ type: "", message: "" });
-    try {
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mitmAntigravityIdeVersionOverrideEnabled: enabled }),
-      });
-      if (res.ok) {
-        setSettings(prev => ({ ...prev, mitmAntigravityIdeVersionOverrideEnabled: enabled }));
-      }
-    } catch (err) {
-      console.error("Failed to update mitmAntigravityIdeVersionOverrideEnabled:", err);
-    }
-  };
-
   const updateMitmAntigravityHostRewriteEnabled = async (enabled) => {
     try {
       const res = await fetch("/api/settings", {
@@ -719,24 +698,6 @@ export default function ProfilePage() {
       }
     } catch (err) {
       console.error("Failed to update mitmAntigravityHostRewriteEnabled:", err);
-    }
-  };
-
-  const updateMitmAntigravityPayloadGuardEnabled = async (enabled) => {
-    setAntigravityPayloadGuardLoading(true);
-    try {
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mitmAntigravityPayloadGuardEnabled: enabled }),
-      });
-      if (res.ok) {
-        setSettings(prev => ({ ...prev, mitmAntigravityPayloadGuardEnabled: enabled }));
-      }
-    } catch (err) {
-      console.error("Failed to update mitmAntigravityPayloadGuardEnabled:", err);
-    } finally {
-      setAntigravityPayloadGuardLoading(false);
     }
   };
 
@@ -755,33 +716,6 @@ export default function ProfilePage() {
       console.error("Failed to update streamWatchdogEnabled:", err);
     } finally {
       setStreamWatchdogLoading(false);
-    }
-  };
-
-  const updateMitmAntigravityIdeVersion = async (event) => {
-    event.preventDefault();
-    const version = antigravityIdeVersionDraft.trim() || "1.23.2";
-    setAntigravityIdeVersionLoading(true);
-    setAntigravityIdeVersionStatus({ type: "", message: "" });
-
-    try {
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mitmAntigravityIdeVersion: version }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        setSettings(prev => ({ ...prev, ...data }));
-        setAntigravityIdeVersionDraft(data?.mitmAntigravityIdeVersion || version);
-        setAntigravityIdeVersionStatus({ type: "success", message: "Antigravity IDE version saved" });
-      } else {
-        setAntigravityIdeVersionStatus({ type: "error", message: data.error || "Failed to save Antigravity IDE version" });
-      }
-    } catch (err) {
-      setAntigravityIdeVersionStatus({ type: "error", message: "An error occurred" });
-    } finally {
-      setAntigravityIdeVersionLoading(false);
     }
   };
 
@@ -806,7 +740,6 @@ export default function ProfilePage() {
       if (!res.ok) return;
       const data = await res.json();
       setSettings(data);
-      setAntigravityIdeVersionDraft(data?.mitmAntigravityIdeVersion || "1.23.2");
     } catch (err) {
       console.error("Failed to reload settings:", err);
     }
@@ -890,9 +823,7 @@ export default function ProfilePage() {
   const observabilityEnabled = settings.observabilityEnabled !== false;
   const mitmAntigravityDebugLogsEnabled = settings.mitmAntigravityDebugLogsEnabled === true;
   const mitmAntigravityAutoDisableOnSonnetZero = settings.mitmAntigravityAutoDisableOnSonnetZero !== false;
-  const mitmAntigravityIdeVersionOverrideEnabled = settings.mitmAntigravityIdeVersionOverrideEnabled === true;
   const mitmAntigravityHostRewriteEnabled = settings.mitmAntigravityHostRewriteEnabled !== false;
-  const mitmAntigravityPayloadGuardEnabled = settings.mitmAntigravityPayloadGuardEnabled !== false;
   const streamWatchdogEnabled = settings.streamWatchdogEnabled !== false;
   const mitmAntigravityDebugLogDir = settings.mitmAntigravityDebugLogDir || "";
   const periodicDbBackupsEnabled = settings.periodicDbBackupsEnabled !== false;
@@ -1834,18 +1765,11 @@ export default function ProfilePage() {
               disabled={loading}
             />
           </div>
-          <div className="flex items-center justify-between pt-4 mt-4 border-t border-border/50">
-            <div>
-              <p className="font-medium">Antigravity Payload Guard</p>
-              <p className="text-sm text-text-muted">
-                Only allow token-swap for requests that originate from the Antigravity IDE. Requests from other tools (Claude Code, Codex, etc.) pass through to their original token.
-              </p>
-            </div>
-            <Toggle
-              checked={mitmAntigravityPayloadGuardEnabled}
-              onChange={updateMitmAntigravityPayloadGuardEnabled}
-              disabled={loading || antigravityPayloadGuardLoading}
-            />
+          <div className="pt-4 mt-4 border-t border-border/50">
+            <p className="font-medium">Antigravity Provider Access</p>
+            <p className="text-sm text-text-muted">
+              The Antigravity provider only accepts native Antigravity IDE requests.
+            </p>
           </div>
           <div className="flex items-center justify-between pt-4 mt-4 border-t border-border/50">
             <div>
@@ -1872,51 +1796,6 @@ export default function ProfilePage() {
               onChange={updateMitmAntigravityHostRewriteEnabled}
               disabled={loading}
             />
-          </div>
-          <div className="pt-4 mt-4 border-t border-border/50">
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <p className="font-medium">Antigravity IDE Version Override</p>
-                <p className="text-sm text-text-muted">
-                  Replace Antigravity token-swap request metadata and user-agent version
-                </p>
-                <p className="mt-1 text-xs font-medium text-amber-600 dark:text-amber-400">
-                  Use this feature at your own risk. Spoofing IDE versions may affect account eligibility, upstream behavior, or request reliability.
-                </p>
-              </div>
-              <Toggle
-                checked={mitmAntigravityIdeVersionOverrideEnabled}
-                onChange={updateMitmAntigravityIdeVersionOverrideEnabled}
-                disabled={loading}
-              />
-            </div>
-            {mitmAntigravityIdeVersionOverrideEnabled && (
-              <form onSubmit={updateMitmAntigravityIdeVersion} className="mt-4 flex flex-col gap-3">
-                <div className="flex flex-col sm:flex-row gap-3 sm:items-end">
-                  <Input
-                    label="Antigravity IDE Version"
-                    value={antigravityIdeVersionDraft}
-                    onChange={(event) => setAntigravityIdeVersionDraft(event.target.value)}
-                    placeholder="1.23.2"
-                    inputMode="decimal"
-                    disabled={antigravityIdeVersionLoading}
-                    className="flex-1"
-                  />
-                  <Button
-                    type="submit"
-                    variant="outline"
-                    disabled={antigravityIdeVersionLoading}
-                  >
-                    {antigravityIdeVersionLoading ? "Saving..." : "Save"}
-                  </Button>
-                </div>
-                {antigravityIdeVersionStatus.message && (
-                  <p className={`text-sm ${antigravityIdeVersionStatus.type === "error" ? "text-red-500" : "text-green-500"}`}>
-                    {antigravityIdeVersionStatus.message}
-                  </p>
-                )}
-              </form>
-            )}
           </div>
         </Card>
 

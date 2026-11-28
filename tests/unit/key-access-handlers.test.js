@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/localDb", () => ({
-  getSettings: async () => ({ requireApiKey: false, comboStrategy: "fallback" }),
+  getSettings: async () => ({ requireApiKey: false, comboStrategy: "fallback", mitmAntigravityPayloadGuardEnabled: false }),
   getModelAliases: async () => ({}),
   getComboByName: async (name) => fx.combos.find((c) => c.name === name) || null,
   getProviderNodes: async () => [],
@@ -99,6 +99,61 @@ beforeEach(() => {
 });
 
 const chat = (model, k) => handleChat(post("/v1/chat/completions", { model, stream: true, messages: [{ role: "user", content: "hi" }] }, k));
+
+describe("Antigravity provider access", () => {
+  const model = "ag/gemini-3.8-flash-medium";
+
+  it.each([
+    ["/v1/chat/completions", { messages: [{ role: "user", content: "hi" }] }],
+    ["/v1/messages", { messages: [{ role: "user", content: "hi" }] }],
+    ["/v1/responses", { input: "hi" }],
+    ["/v1/chat/completions", { userAgent: "antigravity", requestType: "chat", messages: [] }],
+    ["/v1/chat/completions", { userAgent: "antigravity", requestType: "chat", request: { contents: [] }, input: "hi" }],
+  ])("blocks external chat through %s even with the old guard setting disabled", async (path, body) => {
+    const response = await handleChat(post(path, { model, ...body }));
+    expect(response.status).toBe(403);
+    expect(mocks.getProviderCredentials).not.toHaveBeenCalled();
+  });
+
+  it("routes native Antigravity chat through normal credential selection", async () => {
+    mocks.getProviderCredentials.mockResolvedValue({ connectionId: "agy", projectId: "project" });
+    const response = await handleChat(post("/v1/chat/completions", {
+      model,
+      userAgent: "antigravity",
+      requestType: "chat",
+      request: { contents: [{ role: "user", parts: [{ text: "hi" }] }] },
+    }));
+
+    expect(response.status).toBe(200);
+    expect(mocks.getProviderCredentials).toHaveBeenCalledWith(
+      "antigravity", new Set(), "gemini-3.8-flash-medium", expect.any(Object),
+    );
+  });
+
+  it("skips a blocked Antigravity combo member and tries the next provider", async () => {
+    const combo = { id: "agy-fallback", name: "AgyFallback", models: [model, "openai/model-b"] };
+    fx.combos.push(combo);
+    mocks.getProviderCredentials.mockResolvedValue({ connectionId: "conn" });
+    try {
+      const response = await chat(combo.name);
+      expect(response.status).toBe(200);
+      expect(mocks.getProviderCredentials.mock.calls.map(([provider]) => provider)).toEqual(["openai"]);
+    } finally {
+      fx.combos.pop();
+    }
+  });
+
+  it("blocks Antigravity image and search APIs before credential selection", async () => {
+    const image = await handleImageGeneration(post("/v1/images/generations", {
+      model: "ag/gemini-3.1-flash-image", prompt: "A tree",
+    }));
+    const search = await handleSearch(post("/v1/search", { provider: "ag", query: "trees" }));
+
+    expect(image.status).toBe(403);
+    expect(search.status).toBe(403);
+    expect(mocks.getProviderCredentials).not.toHaveBeenCalled();
+  });
+});
 
 describe("chat (/v1/chat/completions, /v1/messages, /v1/responses all use handleChat)", () => {
   beforeEach(() => mocks.getProviderCredentials.mockResolvedValue({ connectionId: "conn", connectionName: "mock" }));

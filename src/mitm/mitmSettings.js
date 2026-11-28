@@ -5,15 +5,9 @@ const path = require("path");
 const { DATA_DIR } = require("./paths");
 
 const DEFAULT_DB_FILE = path.join(DATA_DIR, "db.json");
-const DEFAULT_ANTIGRAVITY_IDE_VERSION = "1.23.2";
 const DEFAULT_SETTINGS_CACHE_TTL_MS = 1000;
 
 const settingsCache = new Map();
-
-function normalizeAntigravityIdeVersion(value) {
-  const trimmed = typeof value === "string" ? value.trim() : "";
-  return trimmed || DEFAULT_ANTIGRAVITY_IDE_VERSION;
-}
 
 function getCacheEntry(dbFile) {
   let entry = settingsCache.get(dbFile);
@@ -67,14 +61,6 @@ function getMitmSettings(dbFile = DEFAULT_DB_FILE, options = {}) {
   }
 }
 
-function getAntigravityIdeVersionSettings(dbFile = DEFAULT_DB_FILE) {
-  const settings = getMitmSettings(dbFile);
-  return {
-    enabled: settings.mitmAntigravityIdeVersionOverrideEnabled === true,
-    version: normalizeAntigravityIdeVersion(settings.mitmAntigravityIdeVersion),
-  };
-}
-
 function getAntigravityHostRewriteTarget(host, dbFile = DEFAULT_DB_FILE) {
   const settings = getMitmSettings(dbFile);
   const enabled = settings.mitmAntigravityHostRewriteEnabled !== false;
@@ -95,11 +81,8 @@ function resetMitmSettingsCache(dbFile = null) {
 }
 
 module.exports = {
-  DEFAULT_ANTIGRAVITY_IDE_VERSION,
   DEFAULT_DB_FILE,
   getAntigravityHostRewriteTarget,
-  getAntigravityIdeVersionSettings,
   getMitmSettings,
-  normalizeAntigravityIdeVersion,
   resetMitmSettingsCache,
 };

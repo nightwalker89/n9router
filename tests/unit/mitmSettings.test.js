@@ -30,21 +30,16 @@ describe("mitmSettings", () => {
     }
   });
 
-  it("shares one cached db read across IDE version and host rewrite settings", () => {
+  it("shares one cached db read across host rewrite lookups", () => {
     const helper = loadMitmSettings();
     const dbFile = createTempDb({
-      mitmAntigravityIdeVersionOverrideEnabled: true,
-      mitmAntigravityIdeVersion: "1.24.0",
       mitmAntigravityHostRewriteEnabled: true,
     });
     const readSpy = vi.spyOn(fs, "readFileSync");
 
-    expect(helper.getAntigravityIdeVersionSettings(dbFile)).toEqual({
-      enabled: true,
-      version: "1.24.0",
-    });
     expect(helper.getAntigravityHostRewriteTarget("cloudcode-pa.googleapis.com", dbFile))
       .toBe("daily-cloudcode-pa.googleapis.com");
+    expect(helper.getAntigravityHostRewriteTarget("example.com", dbFile)).toBe("example.com");
 
     const dbReads = readSpy.mock.calls.filter(([file]) => file === dbFile);
     expect(dbReads).toHaveLength(1);
@@ -68,23 +63,20 @@ describe("mitmSettings", () => {
   it("reloads settings after cache reset", () => {
     const helper = loadMitmSettings();
     const dbFile = createTempDb({
-      mitmAntigravityIdeVersionOverrideEnabled: false,
-      mitmAntigravityIdeVersion: "1.23.2",
+      mitmAntigravityHostRewriteEnabled: false,
     });
 
-    expect(helper.getAntigravityIdeVersionSettings(dbFile).enabled).toBe(false);
+    expect(helper.getAntigravityHostRewriteTarget("cloudcode-pa.googleapis.com", dbFile))
+      .toBe("cloudcode-pa.googleapis.com");
 
     fs.writeFileSync(dbFile, JSON.stringify({
       settings: {
-        mitmAntigravityIdeVersionOverrideEnabled: true,
-        mitmAntigravityIdeVersion: "1.25.0",
+        mitmAntigravityHostRewriteEnabled: true,
       },
     }));
     helper.resetMitmSettingsCache(dbFile);
 
-    expect(helper.getAntigravityIdeVersionSettings(dbFile)).toEqual({
-      enabled: true,
-      version: "1.25.0",
-    });
+    expect(helper.getAntigravityHostRewriteTarget("cloudcode-pa.googleapis.com", dbFile))
+      .toBe("daily-cloudcode-pa.googleapis.com");
   });
 });

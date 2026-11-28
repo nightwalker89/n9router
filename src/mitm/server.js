@@ -35,7 +35,6 @@ const {
 } = require("./tokenSwapRetry");
 
 const { applyRtkCompression } = require("./rtkCompressor");
-const { applyAntigravityIdeVersionOverride } = require("./antigravityIdeVersion");
 const { getAntigravityHostRewriteTarget } = require("./mitmSettings");
 
 const DB_FILE = path.join(DATA_DIR, "db.json");
@@ -166,25 +165,13 @@ async function passthrough(req, res, bodyBuffer, onResponse, debugContext = null
   const rewrittenHost = getAntigravityHostRewriteTarget(targetHost, DB_FILE);
   if (rewrittenHost !== targetHost) targetHost = rewrittenHost;
   const targetIP = await resolveTargetIP(targetHost);
-  const tool = getToolForHost(req.headers.host);
-  const versionOverride = tool === "antigravity"
-    ? applyAntigravityIdeVersionOverride(bodyBuffer, req.headers, DB_FILE, log, req.url)
-    : { bodyBuffer, headers: req.headers };
-  const bodyForForwarding = versionOverride.bodyBuffer;
-  const headersForForwarding = {
-    ...versionOverride.headers,
-    host: targetHost,
-  };
-  if (bodyForForwarding !== bodyBuffer) {
-    headersForForwarding["content-length"] = String(bodyForForwarding.length);
-  }
 
   const forwardReq = https.request({
     hostname: targetIP,
     port: 443,
     path: req.url,
     method: req.method,
-    headers: headersForForwarding,
+    headers: { ...req.headers, host: targetHost },
     servername: targetHost,
     rejectUnauthorized: false
   }, (forwardRes) => {
@@ -215,7 +202,7 @@ async function passthrough(req, res, bodyBuffer, onResponse, debugContext = null
     res.end("Bad Gateway");
   });
 
-  if (bodyForForwarding.length > 0) forwardReq.write(bodyForForwarding);
+  if (bodyBuffer.length > 0) forwardReq.write(bodyBuffer);
   forwardReq.end();
 }
 
@@ -248,14 +235,8 @@ async function tokenSwapForward(req, res, bodyBuffer, connections, model, strate
   const targetIP = await resolveTargetIP(targetHost);
   let lastRetryResponse = null;
 
-  const versionOverride = provider === "antigravity"
-    ? applyAntigravityIdeVersionOverride(bodyBuffer, req.headers, DB_FILE, log)
-    : { bodyBuffer, headers: req.headers };
-  const bodyForForwarding = versionOverride.bodyBuffer;
-  const headersForForwarding = versionOverride.headers;
-
   // ── RTK compression (see src/mitm/rtkCompressor.js) ──
-  const effectiveBody = await applyRtkCompression(bodyForForwarding, DB_FILE, log);
+  const effectiveBody = await applyRtkCompression(bodyBuffer, DB_FILE, log);
 
   for (let i = 0; i < connections.length; i++) {
     const originalConn = connections[i];
@@ -306,7 +287,7 @@ async function tokenSwapForward(req, res, bodyBuffer, connections, model, strate
       }
 
       const swappedHeaders = {
-        ...headersForForwarding,
+        ...req.headers,
         host: targetHost,
         authorization: `Bearer ${conn.accessToken}`
       };

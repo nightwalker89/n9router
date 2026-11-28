@@ -57,8 +57,6 @@ const DEFAULT_SETTINGS = {
   mitmAliasStrategy: "round-robin",
   mitmAliasRoundRobinState: {},
   mitmAntigravityAutoDisableOnSonnetZero: true,
-  mitmAntigravityIdeVersionOverrideEnabled: false,
-  mitmAntigravityIdeVersion: "1.23.2",
   mitmAntigravityHostRewriteEnabled: true,
   rtkEnabled: false,
   periodicDbBackupsEnabled: true,
@@ -102,6 +100,21 @@ function normalizeObservabilitySettings(settings) {
   return changed;
 }
 
+function removeRetiredAntigravitySettings(settings) {
+  let changed = false;
+  for (const key of [
+    "mitmAntigravityIdeVersionOverrideEnabled",
+    "mitmAntigravityIdeVersion",
+    "mitmAntigravityPayloadGuardEnabled",
+  ]) {
+    if (Object.hasOwn(settings, key)) {
+      delete settings[key];
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 if (DB_FILE && !fs.existsSync(DB_FILE)) {
   fs.writeFileSync(DB_FILE, JSON.stringify(cloneDefaultData(), null, 2));
 }
@@ -128,6 +141,7 @@ function ensureDbShape(data) {
 
     if (key === "settings" && typeof next.settings === "object" && !Array.isArray(next.settings)) {
       changed = normalizeObservabilitySettings(next.settings) || changed;
+      changed = removeRetiredAntigravitySettings(next.settings) || changed;
 
       for (const [settingKey, settingDefault] of Object.entries(defaultValue)) {
         if (next.settings[settingKey] === undefined) {
@@ -841,6 +855,7 @@ export async function updateSettings(updates) {
   const db = await getDb();
   const normalizedUpdates = { ...updates };
   normalizeObservabilitySettings(normalizedUpdates);
+  removeRetiredAntigravitySettings(normalizedUpdates);
   db.data.settings = { ...db.data.settings, ...normalizedUpdates };
   await safeWrite(db);
   return db.data.settings;

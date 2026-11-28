@@ -280,11 +280,11 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
 
   // Extract userAgent from request
   const userAgent = request?.headers?.get("user-agent") || "";
-  
-  const guard = await checkAntigravityGuard({ provider, body, request });
-  if (guard.blocked) return guard.response;
-  const excludeConnectionIds = guard.excludeIds;
 
+  const antigravityDenied = checkAntigravityGuard({ provider, body, request });
+  if (antigravityDenied) return antigravityDenied;
+
+  const excludeConnectionIds = new Set();
   let lastError = null;
   let lastStatus = null;
   let lastHeaders = null;
