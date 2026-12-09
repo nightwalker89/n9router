@@ -2,8 +2,10 @@ import { getProviderConnections, validateApiKey, updateProviderConnection, getSe
 import { resolveConnectionProxyConfig, pickProxyPoolId } from "@/lib/network/connectionProxy";
 import { formatRetryAfter, checkFallbackError, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil } from "open-sse/services/accountFallback.js";
 import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
+import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
 import { getAntigravityQuotaCache, getAntigravityModelQuota } from "./antigravityQuota.js";
+import { recoverCodexRateLimitLocks } from "./codexQuotaRecovery.js";
 import * as log from "../utils/logger.js";
 
 // Mutex to prevent race conditions during account selection
@@ -24,14 +26,30 @@ function githubMonthlyResetMs(status, errorText, provider) {
  * @param {string} provider - Provider name
  * @param {Set<string>|string|null} excludeConnectionIds - Connection ID(s) to exclude (for retry with next account)
  * @param {string|null} model - Model name for per-model rate limit filtering
+ * @param {object} options - Optional connection selection constraints
+ * @param {string} [options.authType] - Require connections of the given authentication type
  */
 export async function getProviderCredentials(provider, excludeConnectionIds = null, model = null, options = {}) {
+  const credentials = await selectProviderCredentials(provider, excludeConnectionIds, model, options);
+  const providerId = resolveProviderId(provider);
+  if (!credentials?.allRateLimited || providerId !== "codex") return credentials;
+
+  // A Codex usage limit can be reset outside 9router (for example a reset
+  // credit consumed in the Codex app). The model lock only stores the old
+  // resets_at, so ask the live usage endpoint before reporting the account as
+  // still limited, then select again with the recovered connections.
+  if (!await recoverCodexRateLimitLocks(providerId, model)) return credentials;
+  return selectProviderCredentials(provider, excludeConnectionIds, model, options);
+}
+
+async function selectProviderCredentials(provider, excludeConnectionIds = null, model = null, options = {}) {
   // Normalize to Set for consistent handling
   const excludeSet = excludeConnectionIds instanceof Set
     ? excludeConnectionIds
     : (excludeConnectionIds ? new Set([excludeConnectionIds]) : new Set());
   const preferredConnectionId = options?.preferredConnectionId || null;
   const requestedModel = options?.requestedModel || model;
+  const requiredAuthType = options?.authType;
   // Acquire mutex to prevent race conditions
   const currentMutex = selectionMutex;
   let resolveMutex;
@@ -71,7 +89,10 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
       };
     }
 
-    const connections = await getProviderConnections({ provider: providerId, isActive: true });
+    const activeConnections = await getProviderConnections({ provider: providerId, isActive: true });
+    const connections = requiredAuthType
+      ? activeConnections.filter((connection) => connection.authType === requiredAuthType)
+      : activeConnections;
     log.debug("AUTH", `${provider} | total connections: ${connections.length}, excludeIds: ${excludeSet.size > 0 ? [...excludeSet].join(",") : "none"}, model: ${model || "any"}`);
 
     if (connections.length === 0) {
@@ -82,11 +103,19 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     // Antigravity quota cache is lazy: only populated after that account returns 409/429.
     const isAntigravity = providerId === "antigravity";
     const antigravityQuotaCache = isAntigravity && model ? getAntigravityQuotaCache() : null;
+    const isAzureDeployment = providerId === "azure" && model;
+    const azurePoolOwnsModel = isAzureDeployment && connections.some((conn) =>
+      getAzureDeploymentPool(conn.providerSpecificData).includes(model));
 
     // Filter out model-locked, excluded, and Antigravity quota-exhausted connections.
     const availableConnections = connections.filter(c => {
       if (excludeSet.has(c.id)) return false;
       if (isModelLockActive(c, model)) return false;
+      if (isAzureDeployment) {
+        const data = c.providerSpecificData;
+        if (data?.deploymentMode === "pool" && !getAzureDeploymentPool(data).includes(model)) return false;
+        if (data?.deploymentMode !== "pool" && azurePoolOwnsModel && data?.deployment !== model) return false;
+      }
       const enabled = c.providerSpecificData?.enabledModels;
       if (providerId === "codex" && Array.isArray(enabled) && enabled.length && requestedModel && !enabled.includes(requestedModel)) return false;
       // Antigravity: skip if live quota exhausted for this model
@@ -223,6 +252,9 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
         strictProxy: resolvedProxy.strictProxy === true,
       },
       connectionId: connection.id,
+      // Eligible accounts left for this request. Executors use it to tell whether an
+      // in-stream overload can still fail over to another account.
+      availableAccountCount: availableConnections.length,
       // Include current status for optimization check
       testStatus: connection.testStatus,
       lastError: connection.lastError,
@@ -272,8 +304,10 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
     newBackoffLevel = 0;
   } else if (resetsAtMs && resetsAtMs > Date.now()) {
     shouldFallback = true;
-    // Antigravity quota API provides exact per-model resetAt. Do not truncate it.
-    cooldownMs = resolveProviderId(provider) === "antigravity"
+    // Antigravity quota API and Anthropic's unified 5h/7d windows provide an
+    // exact reset. Do not truncate those to the generic 30-minute cap.
+    const providerId = resolveProviderId(provider);
+    cooldownMs = providerId === "antigravity" || providerId === "claude"
       ? resetsAtMs - Date.now()
       : Math.min(resetsAtMs - Date.now(), MAX_RATE_LIMIT_COOLDOWN_MS);
     newBackoffLevel = 0;

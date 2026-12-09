@@ -65,6 +65,8 @@ const DEFAULT_SETTINGS = {
   // User-authored system prompt, injected independently of the built-in savers.
   customPromptEnabled: false,
   customPrompt: "",
+  // REA allow: replace built-in security-policy paragraphs with REA guidance.
+  reaAllowEnabled: false,
   // Per-provider user header overrides applied at dispatch: { [providerId]: { headers: {..} } }
   providerOverrides: {},
 };
@@ -584,29 +586,32 @@ export async function getCustomModels() {
   return db.data.customModels || [];
 }
 
-export async function addCustomModel({ providerAlias, id, type = "llm", name, caps, transport }) {
+export async function addCustomModel({ providerAlias, id, type = "llm", name, caps, transport, upstreamModelId }) {
   const db = await getDb();
   if (!db.data.customModels) db.data.customModels = [];
+  const cleanUpstream = typeof upstreamModelId === "string" && upstreamModelId.trim()
+    ? upstreamModelId.trim()
+    : null;
   const existingIndex = db.data.customModels.findIndex(
     (m) => m.providerAlias === providerAlias && m.id === id && (m.type || "llm") === type
   );
-  const entry = {
-    providerAlias,
-    id,
-    type,
-    name: name || id,
+  // Re-adding an existing model updates name/caps/transport/upstreamModelId
+  // without resetting fields the caller omitted.
+  const provided = {
+    ...(name ? { name } : {}),
     ...(caps ? { caps } : {}),
     ...(transport ? { transport } : {}),
+    ...(cleanUpstream ? { upstreamModelId: cleanUpstream } : {}),
   };
   if (existingIndex >= 0) {
     db.data.customModels[existingIndex] = {
       ...db.data.customModels[existingIndex],
-      ...entry,
+      ...provided,
     };
     await safeWrite(db);
-    return true;
+    return false;
   }
-  db.data.customModels.push(entry);
+  db.data.customModels.push({ providerAlias, id, type, name: name || id, ...provided });
   await safeWrite(db);
   return true;
 }
@@ -995,7 +1000,15 @@ export async function getPricingForModel(provider, model) {
     return userPricing[provider][model];
   }
 
-  const { getPricingForModel: resolve } = await import("open-sse/providers/pricing.js");
+  const { getPricingForModel: resolve, PROVIDER_PRICING, isFreeModel } = await import("open-sse/providers/pricing.js");
+  // A hand-written gateway price and a free namespace stay authoritative; next
+  // comes the list price synced daily from models.dev; the static tables remain the fallback.
+  if (provider && PROVIDER_PRICING[provider]?.[model]) return PROVIDER_PRICING[provider][model];
+  if (!isFreeModel(model)) {
+    const { getCatalogPricing } = await import("open-sse/providers/catalogOverride.js");
+    const synced = getCatalogPricing(provider, model);
+    if (synced) return synced;
+  }
   return resolve(provider, model);
 }
 

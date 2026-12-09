@@ -25,7 +25,9 @@ export function mapStainlessArch() {
 export const ANTHROPIC_API_VERSION = "2023-06-01";
 // Floor version only; the live value comes from npm (utils/claudeCliVersion.js)
 // and outbound claude-cli/x.y.z headers are rewritten in proxyAwareFetch.
-export const CLAUDE_CLI_VERSION = "2.1.322";
+export const CLAUDE_CLI_VERSION = "2.1.337";
+// Entrypoint the gateway presents for every Claude OAuth request (UA + billing).
+export const CLAUDE_CODE_ENTRYPOINT = "cli";
 setClaudeCliFallback(CLAUDE_CLI_VERSION);
 
 // Shared Claude-compatible API headers (reused across claude-format providers)
@@ -93,12 +95,17 @@ export const KIMI_CODING_BASE_URL = "https://api.kimi.com/coding/v1/messages";
 export const OPENAI_COMPAT_BASE = "https://api.openai.com/v1";
 export const ANTHROPIC_COMPAT_BASE = "https://api.anthropic.com/v1";
 
-// Official Antigravity Hub Desktop 2.24.0 fingerprint captured from macOS arm64.
+// Official Antigravity Hub Desktop fingerprint captured from macOS arm64.
 // Keep this static even when 9router runs on Linux: the provider profile is
 // intentionally matching the Hub client, not the server host.
-export const ANTIGRAVITY_IDE_VERSION = "2.24.0";
+// n9router owns this here: the fork does not rewrite intercepted IDE traffic
+// (src/mitm/antigravityIdeVersion.js was retired), so the provider is the only consumer.
+export const ANTIGRAVITY_IDE_VERSION = "2.33.0";
 export const ANTIGRAVITY_IDE_BASE_URL = "https://daily-cloudcode-pa.googleapis.com";
-export const ANTIGRAVITY_IDE_USER_AGENT = `antigravity/hub/${ANTIGRAVITY_IDE_VERSION} darwin/arm64`;
+export function buildAntigravityUserAgent(version) {
+  return `antigravity/hub/${version} darwin/arm64`;
+}
+export const ANTIGRAVITY_IDE_USER_AGENT = buildAntigravityUserAgent(ANTIGRAVITY_IDE_VERSION);
 
 // Antigravity OAuth client credentials (public CLI client — duplicated in usage.js + src/lib/oauth)
 export const ANTIGRAVITY_OAUTH_CLIENT = {

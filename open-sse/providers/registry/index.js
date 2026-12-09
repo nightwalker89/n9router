@@ -149,6 +149,10 @@ import p152 from "./runcrate.js";
 import p153 from "./nace.js";
 import p154 from "./sensenova-intl.js";
 import p155 from "./synthetic.js";
+import p156 from "./opendesign-go.js";
+import p157 from "./deeprelay.js";
+import p158 from "./qwencloud.js";
+import p159 from "./desearch.js";
 export default [
   p0,
   p1,
@@ -298,4 +302,8 @@ export default [
   p153,
   p154,
   p155,
+  p156,
+  p157,
+  p158,
+  p159,
 ];
