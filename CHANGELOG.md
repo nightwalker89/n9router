@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.4.69 (2026-12-10)
+
+### Upstream merge
+- **9router v0.5.131**: Merged upstream v0.5.120 through v0.5.131 (97 commits from upstream master).
+- **Antigravity**: Gemini 4 Hydrogen and Neon tiers, a bare `gemini-4-argon` alias, and Claude Sonnet/Opus 5.5 `max` tiers across the registry, quota tracker, MITM aliases, and CLI menu. Client fingerprint bumped to Hub 2.33.0. Requests now mirror the native IDE identity, retry once when a system prompt is rejected, and bound repeated 429 re-sends. Gemini 4 long decode, persisted Gemini tool signatures, and inline text attachments are now supported. Kept the fork's `*-tiered` Gemini 3.8 Flash upstream ids and the daily `fetchAvailableModels` fallback.
+- **Claude**: Requests to first-party Anthropic use the Claude Code TLS fingerprint, signed thinking is kept across turns, and prices sync from models.dev.
+- **Kiro**: Falls back to `/v1/responses` CreateResponse on `USER_REQUEST_RATE_EXCEEDED`, identifies as Kiro IDE 1.4.154, and sends `TokenType` for API-key and external-IdP catalog refresh. Merged with the fork's 400 → 429 transient-error remap.
+- **Models & Providers**: Custom models honor the capabilities you declare and accept an `upstreamModelId`. Thinking levels are published on `/api/models`. Added Desearch web search, xAI speech synthesis and transcription, OpenDesign Go, DeepRelay, Qwen Cloud, GPT 6.2 Sol/Astra, GLM-5.4, Azure deployment pools, and Mistral Vibe routing.
+- **RTK**: pytest and go test filters keep failures verbatim, and lossy filters no longer drop content the model needs.
+- **Dashboard**: Reconnect refreshes an OAuth connection in place, the dashboard language persists in the browser, and custom models show in typed pickers.
+
+### n9router fixes & preservation
+- **Antigravity IDE version**: Kept the v0.4.68 removal of the MITM IDE-version rewrite. The version and user-agent builder now live in `open-sse/providers/shared.js`.
+- **lowdb ports of SQLite-only upstream changes**: Custom-model `upstreamModelId` (re-adding a model keeps the fields you omit and returns `added: false`), models.dev catalog pricing ahead of the static tables, and the `reaAllowEnabled` default. The custom-capabilities reader now reads lowdb.
+- **OAuth reconnect**: Reconnecting clears the old error, backoff, and model locks on that connection.
+- **Fork contracts kept**: lowdb state DB, `node:sqlite` rate limits, Antigravity Token Swap, Antigravity 503 retry count, stream watchdog `[DONE]` sentinel, Usage Reports, Cursor BYOK, MITM `DATA_DIR` propagation, and sudo password whitespace handling.
+
 ## v0.4.68 (2026-11-28)
 
 - **Antigravity provider access:** The Antigravity provider now only serves Antigravity clients (app, IDE, `agy` CLI through the MITM). Requests from other tools get 403: OpenAI, Claude, Responses, and Gemini-format API calls, image generation, web search, and the dashboard translator. The guard is always on, and the Profile toggle shows it as on and locked. The email-based bypass is removed.
