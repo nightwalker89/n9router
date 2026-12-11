@@ -321,6 +321,17 @@ describe("weekly quota isolation from existing quota", () => {
     _clearWeeklyCache();
   });
 
+  it.each([401, 403, 500])("preserves account verification metadata when the quota request returns %s", async (status) => {
+    const subscriptionInfo = { ineligibleTiers: [{ tierId: "free-tier", reasonCode: "VALIDATION_REQUIRED" }] };
+    proxyAwareFetch.mockImplementation(async (url) => url.includes(":loadCodeAssist")
+      ? { ok: true, json: async () => subscriptionInfo }
+      : { ok: false, status });
+
+    const { getAntigravityUsage } = await import("../../open-sse/services/usage/google.js");
+
+    expect(await getAntigravityUsage("token", {})).toMatchObject({ subscriptionInfo });
+  });
+
   it("existing getAntigravityUsage succeeds even when weekly RPC fails", async () => {
     proxyAwareFetch.mockImplementation(async (url) => {
       if (url.includes(":loadCodeAssist")) {

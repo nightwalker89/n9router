@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { Card, Badge, Toggle } from "@/shared/components";
 import Link from "next/link";
-import { inferAntigravityAccountType, normalizeAntigravityAccountType } from "@/lib/antigravity/accountType";
+import { normalizeAntigravityAccountType } from "@/lib/antigravity/accountType";
 import {
   parseQuotaData,
   formatResetTime,
@@ -184,8 +184,8 @@ export default function TokenSwapPoolCard({ tool, connections = [], serverRunnin
   const [togglingAccountIds, setTogglingAccountIds] = useState(new Set());
   const [refreshingQuotaIds, setRefreshingQuotaIds] = useState(new Set());
   const [refreshingAllQuotas, setRefreshingAllQuotas] = useState(false);
-  const [quotas, setQuotas] = useState({}); // { [connId]: { quotas: [], error: string|null, loading: bool, accountType?: string|null } }
-  const quotaCacheRef = useRef({}); // { [connId]: { data: parsed, error, ts: number, accountType?: string|null } }
+  const [quotas, setQuotas] = useState({});
+  const quotaCacheRef = useRef({}); // { [connId]: { data: quota state, ts: number } }
   const retryCount503TimerRef = useRef(null); // debounce timer for global 503 retry save
   const accountRetryTimersRef = useRef({}); // debounce timers for per-account 503 retry saves
   const [healthData, setHealthData] = useState({}); // { [connId]: HealthEvent[] } — last 100 calls per account
@@ -246,7 +246,7 @@ export default function TokenSwapPoolCard({ tool, connections = [], serverRunnin
       const entry = quotaCacheRef.current[acc.id];
       if (!force && entry && (now - entry.ts) < QUOTA_CACHE_TTL_MS) {
         // Use cached data
-        cached[acc.id] = { quotas: entry.data, error: entry.error, loading: false, accountType: entry.accountType || null };
+        cached[acc.id] = entry.data;
       } else {
         toFetch.push(acc);
       }
@@ -261,40 +261,37 @@ export default function TokenSwapPoolCard({ tool, connections = [], serverRunnin
     if (toFetch.length === 0) return;
 
     // Mark uncached as loading
-    const loadingState = {};
-    toFetch.forEach(acc => { loadingState[acc.id] = { quotas: [], error: null, loading: true }; });
-    setQuotas(prev => ({ ...prev, ...loadingState }));
+    setQuotas(prev => {
+      const next = { ...prev };
+      for (const acc of toFetch) next[acc.id] = { ...prev[acc.id], loading: true };
+      return next;
+    });
 
     // Fetch in parallel
     await Promise.all(toFetch.map(async (acc) => {
+      let result;
       try {
         const res = await fetch(`/api/usage/${acc.id}`);
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
-          const error = errData.error || `HTTP ${res.status}`;
-          quotaCacheRef.current[acc.id] = { data: [], error, ts: Date.now(), accountType: null };
-          setQuotas(prev => ({
-            ...prev,
-            [acc.id]: { quotas: [], error, loading: false, accountType: null },
-          }));
-          return;
+          throw new Error(errData.error || `HTTP ${res.status}`);
         }
         const data = await res.json();
-        const parsed = parseQuotaData(tool.tokenSwapProvider || "antigravity", data);
-        const accountType = inferAntigravityAccountType(data);
-        quotaCacheRef.current[acc.id] = { data: parsed, error: null, ts: Date.now(), accountType };
-        setQuotas(prev => ({
-          ...prev,
-          [acc.id]: { quotas: parsed, error: null, loading: false, accountType },
-        }));
+        result = {
+          quotas: parseQuotaData(tool.tokenSwapProvider || "antigravity", data),
+          error: null,
+          loading: false,
+          accountType: data.accountType,
+          accountVerificationRequired: data.accountVerificationRequired,
+          cachedAccountType: data.cachedAccountType,
+          quotaSource: data.source,
+          quotaSnapshotAt: data.quotaSnapshotAt,
+        };
       } catch (err) {
-        const error = err.message || "Failed";
-        quotaCacheRef.current[acc.id] = { data: [], error, ts: Date.now(), accountType: null };
-        setQuotas(prev => ({
-          ...prev,
-          [acc.id]: { quotas: [], error, loading: false, accountType: null },
-        }));
+        result = { quotas: [], error: err.message || "Failed", loading: false };
       }
+      quotaCacheRef.current[acc.id] = { data: result, ts: Date.now() };
+      setQuotas(prev => ({ ...prev, [acc.id]: result }));
     }));
   }, [tool.tokenSwapProvider]);
 
@@ -838,7 +835,12 @@ export default function TokenSwapPoolCard({ tool, connections = [], serverRunnin
             {providerAccounts.length > 0 ? (
               <>
                 {providerAccounts.map((acc) => {
+                  const quota = quotas[acc.id];
                   const accountType = getResolvedAccountType(acc);
+                  const verificationRequired = quota?.accountVerificationRequired;
+                  const savedQuota = quota?.quotaSource === "local-agt";
+                  const showLastKnownTier = !quota?.accountType;
+                  const lastKnownTier = showLastKnownTier ? accountType || quota?.cachedAccountType : null;
                   const cooldownMeta = getAccountCooldownMeta(acc, cooldownNow);
                   const unsupportedMeta = getUnsupportedModelsMeta(acc, cooldownNow);
                   return (
@@ -857,7 +859,10 @@ export default function TokenSwapPoolCard({ tool, connections = [], serverRunnin
                           <span className="text-xs font-medium text-text-main truncate">
                             {getAccountDisplay(acc, maskEmails)}
                           </span>
-                          {accountType && (
+                          {verificationRequired && (
+                            <Badge variant="warning" size="sm">Needs verification</Badge>
+                          )}
+                          {accountType && !showLastKnownTier && (
                             <Badge variant={getAccountTypeBadgeVariant(accountType)} size="sm">
                               {accountType}
                             </Badge>
@@ -882,6 +887,7 @@ export default function TokenSwapPoolCard({ tool, connections = [], serverRunnin
                           )}
                         </div>
                         <div className="mt-1 flex items-center gap-2 flex-wrap text-[10px] text-text-muted">
+                          {lastKnownTier && <span>Last known tier {lastKnownTier}</span>}
                           <span>Priority #{acc.priority ?? "-"}</span>
                           {acc.lastUsedAt && <span>Last used {new Date(acc.lastUsedAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</span>}
                           {unsupportedMeta && <span className="cursor-help" title={unsupportedMeta.title}>{unsupportedMeta.label}</span>}
@@ -944,6 +950,13 @@ export default function TokenSwapPoolCard({ tool, connections = [], serverRunnin
 
                     </div>
                     <div className="mt-2 pl-6">
+                      {savedQuota && !quota.loading && quota.quotas.length > 0 && (
+                        <div className="mb-1 text-[10px] text-text-muted">
+                          Saved quota · Antigravity Tools{quota.quotaSnapshotAt && (
+                            <> · <time dateTime={quota.quotaSnapshotAt}>{new Date(quota.quotaSnapshotAt).toLocaleDateString(undefined, { dateStyle: "medium" })}</time></>
+                          )}
+                        </div>
+                      )}
                       {renderAccountQuota(acc.id)}
                       {/* Health pulse — last 100 call results as colored squares */}
                       {renderHealthDots(acc.email || acc.id)}

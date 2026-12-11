@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { getProviderConnectionById, updateProviderConnection } from "@/lib/localDb";
-import { inferAntigravityAccountType } from "@/lib/antigravity/accountType";
+import { inferAntigravityAccountType, normalizeAntigravityAccountType } from "@/lib/antigravity/accountType";
 import { removeModels } from "@/mitm/unsupportedModels";
 import { getUsageForProvider } from "open-sse/services/usage.js";
 import { isUnrecoverableRefreshError } from "open-sse/services/tokenRefresh.js";
@@ -98,9 +98,11 @@ function readAntigravityLocalQuota(connection) {
         };
       });
 
+      const snapshotDate = new Date(Number(raw?.quota?.last_updated) * 1000);
       return {
-        plan: raw?.quota?.subscription_tier || null,
+        cachedAccountType: normalizeAntigravityAccountType(raw?.quota?.subscription_tier),
         quotas,
+        quotaSnapshotAt: snapshotDate.getTime() > 0 ? snapshotDate.toISOString() : null,
         source: "local-agt",
       };
     } catch {
@@ -291,19 +293,20 @@ export async function GET(request, { params }) {
       }
     }
 
-    if (connection.provider === "antigravity" && shouldUseAntigravityLocalFallback(usage)) {
-      const fallbackUsage = readAntigravityLocalQuota(connection);
-      if (fallbackUsage) {
-        usage = {
-          ...usage,
-          ...fallbackUsage,
-          message: usage?.message || null,
-        };
-      }
-    }
-
     if (connection.provider === "antigravity") {
       const accountType = inferAntigravityAccountType(usage);
+      const ineligibleTiers = usage?.subscriptionInfo?.ineligibleTiers;
+      const accountVerificationRequired = !accountType && Array.isArray(ineligibleTiers) &&
+        ineligibleTiers.some((tier) => tier?.reasonCode === "VALIDATION_REQUIRED");
+
+      if (shouldUseAntigravityLocalFallback(usage)) {
+        const fallbackUsage = readAntigravityLocalQuota(connection);
+        if (fallbackUsage) {
+          usage = { ...usage, ...fallbackUsage, message: usage?.message || null };
+        }
+      }
+
+      usage = { ...usage, accountType, accountVerificationRequired };
       const modelQuotaStatus = buildModelQuotaStatus(usage);
       const updates = {};
 

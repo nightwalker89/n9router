@@ -28,16 +28,21 @@ export function inferAntigravityAccountType(source) {
     return normalizeAntigravityAccountType(source);
   }
 
+  const paidTier = source.subscriptionInfo?.paidTier ?? source.paidTier;
+  const currentTier = source.subscriptionInfo?.currentTier ?? source.currentTier;
+
+  // Google can return a free base tier alongside a paid subscription.
+  // Tier IDs also distinguish plans whose display name is just "Antigravity".
   const candidates = [
     source.accountType,
+    paidTier?.id,
+    paidTier?.name,
+    currentTier?.id,
     source.plan,
-    source.paidTier?.name,
     source.subscriptionTier,
     source.subscription_tier,
-    source.currentTier?.name,
-    source.subscriptionInfo?.paidTier?.name,
+    currentTier?.name,
     source.quota?.subscription_tier,
-    source.subscriptionInfo?.currentTier?.name,
   ];
 
   for (const candidate of candidates) {

@@ -118,11 +118,11 @@ async function getGeminiSubscriptionInfo(accessToken, proxyOptions = null) {
  * Antigravity Usage - Fetch quota from Google Cloud Code API
  */
 export async function getAntigravityUsage(accessToken, providerSpecificData, proxyOptions = null) {
-  try {
-    // Fetch subscription info once — reuse for both projectId and plan
-    const subscriptionInfo = await getAntigravitySubscriptionInfo(accessToken, proxyOptions);
-    const projectId = subscriptionInfo?.cloudaicompanionProject || null;
+  // The subscription lookup can succeed even when the separate quota request fails.
+  const subscriptionInfo = await getAntigravitySubscriptionInfo(accessToken, proxyOptions);
+  const projectId = subscriptionInfo?.cloudaicompanionProject || null;
 
+  try {
     const response = await fetchWithTimeout(ANTIGRAVITY_CONFIG.quotaApiUrl, {
       method: "POST",
       headers: {
@@ -140,14 +140,16 @@ export async function getAntigravityUsage(accessToken, providerSpecificData, pro
     if (response.status === 403) {
       return {
         message: "Antigravity quota API access forbidden. Chat may still work.",
-        quotas: {}
+        quotas: {},
+        subscriptionInfo,
       };
     }
 
     if (response.status === 401) {
       return {
         message: "Antigravity quota API authentication expired. Chat may still work.",
-        quotas: {}
+        quotas: {},
+        subscriptionInfo,
       };
     }
 
@@ -346,7 +348,7 @@ export async function getAntigravityUsage(accessToken, providerSpecificData, pro
     };
   } catch (error) {
     console.error("[Antigravity Usage] Error:", error.message, error.cause);
-    return { message: `Antigravity error: ${error.message}` };
+    return { message: `Antigravity error: ${error.message}`, subscriptionInfo };
   }
 }
 
