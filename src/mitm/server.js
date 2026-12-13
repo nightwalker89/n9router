@@ -3,7 +3,7 @@ const fs = require("fs");
 const path = require("path");
 const dns = require("dns");
 const { promisify } = require("util");
-const { log, err, decodeBody } = require("./logger");
+const { log, err, decodeBody, decodeRequestBody } = require("./logger");
 const { TARGET_HOSTS, getToolForHost, isChatRequest } = require("./config");
 const { DATA_DIR, MITM_DIR } = require("./paths");
 const {
@@ -661,7 +661,7 @@ const server = https.createServer(sslOptions, async (req, res) => {
     log(`📥 [request] ${req.method} ${host}${req.url}`);
 
     const bodyCollectStart = Date.now();
-    const bodyBuffer = await collectBodyRaw(req);
+    const bodyBuffer = decodeRequestBody(req.headers, await collectBodyRaw(req));
     log(`📦 [request] body collected: ${bodyBuffer.length}B in ${Date.now() - bodyCollectStart}ms from ${host}`);
 
     // Anti-loop: skip requests from 9Router

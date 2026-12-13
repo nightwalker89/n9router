@@ -47,6 +47,20 @@ function decodeBody(buf, encoding) {
   return buf;
 }
 
+// Some clients compress request bodies (Antigravity CLI sends gzip). Every MITM stage
+// reads the body as JSON (model extraction, RTK, project rewrite), so decode it once on
+// arrival and fix the headers so it is forwarded as a plain body.
+function decodeRequestBody(headers, buf) {
+  const encoding = headers["content-encoding"];
+  if (!encoding || !buf?.length) return buf;
+  const decoded = decodeBody(buf, encoding);
+  if (decoded === buf) return buf;
+  delete headers["content-encoding"];
+  delete headers["transfer-encoding"];
+  headers["content-length"] = String(decoded.length);
+  return decoded;
+}
+
 // Save raw request: method + url + headers + body
 function dumpRequest(req, bodyBuffer, tag = "raw") {
   if (isBlacklisted(req.url)) return null;
@@ -103,4 +117,4 @@ function createResponseDumper(req, tag = "raw") {
   };
 }
 
-module.exports = { log, err, decodeBody, dumpRequest, createResponseDumper, clearDumpDir };
+module.exports = { log, err, decodeBody, decodeRequestBody, dumpRequest, createResponseDumper, clearDumpDir };
