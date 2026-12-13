@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.4.70 (2026-12-13)
+
+- **Token swap with gzip requests:** The MITM now decodes compressed request bodies (gzip, br, deflate) when they arrive. The Antigravity `agy` CLI sends gzip bodies. Before this fix, RTK compression failed with `RTK error: SyntaxError ... is not valid JSON`, the model showed as `unknown`, and the pool account's `project` was not rewritten. The decoded body is forwarded with matching `content-length` and no `content-encoding`.
+- **Antigravity account tiers:** The quota refresh now reads the paid tier ahead of the free base tier, and matches tiers by ID as well as by name. It keeps the subscription info when the quota API returns 401/403, and flags accounts that Google requires to be verified.
+
 ## v0.4.69 (2026-12-10)
 
 ### Upstream merge
